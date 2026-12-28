@@ -1,0 +1,53 @@
+name: Verify upstream Windows ARM64 release steps
+on:
+  push:
+    branches: [verify/windows-arm64-node26]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'eliasblume/node-libcurl'
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    env:
+      LIBCURL_RELEASE: '8.17.0'
+      LATEST_LIBCURL_RELEASE: '8.17.0'
+      ELECTRON_VERSION: ''
+      PUBLISH_BINARY: 'false'
+      RUN_TESTS: 'false'
+      RUN_PREGYP_CLEAN: 'false'
+      GIT_COMMIT: ${{ github.sha }}
+      GIT_REF_NAME: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: ./.github/actions/install-system-packages
+      - uses: ./.github/actions/setup-node-pnpm
+        with:
+          node-version: '26'
+      - run: |
+          node -p "process.version+' '+process.arch+' ABI '+process.versions.modules"
+          node -e "require('node:assert').equal(process.arch,'arm64')"
+          git grep -n -e ' - windows-11-arm' -- .github/workflows/build-and-release.yaml .github/workflows/build-lint-test.yaml
+      - uses: ./.github/actions/setup-vcpkg-windows
+      - name: Build, test and package using the upstream script
+        shell: pwsh
+        run: ./scripts/ci/windows/build.ps1
+      - name: Verify the native release archive
+        shell: pwsh
+        run: |
+          $archive = pnpm --silent pregyp reveal staged_tarball --silent
+          if ($LASTEXITCODE -or !(Test-Path -LiteralPath $archive) -or $archive -notlike '*-node-v147-win32-arm64-*.tar.gz') { throw "Invalid package $archive" }
+          Write-Host $archive
+          tar -tzf $archive
+          Get-FileHash $archive
+          "archive=$archive" >> $env:GITHUB_ENV
+      - uses: actions/upload-artifact@v4
+        with:
+          name: node-v147-win32-arm64
+          path: ${{ env.archive }}
+          if-no-files-found: error
+          retention-days: 7
+      - run: pnpm test:coverage
